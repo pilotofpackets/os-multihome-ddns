@@ -12,6 +12,7 @@ from .config import load_config, label
 from .detect import detect, policy_rule, nat_exemptions, FAMILIES, CLASS_LABEL
 from .failover import choose, gateway_status, member_gateway
 from .log import Logger
+from .notify import Notifier, watch_gateways
 
 STATE_DIR = os.environ.get('MHDDNS_STATE_DIR', '/var/db/multihomeddns')
 STATE_FILE = os.path.join(STATE_DIR, 'state.json')
@@ -180,6 +181,10 @@ def run(mode, uuids=None):
 
     state = load_state()
     now = int(time.time())
+    notifier = Notifier(cfg, log)
+    gateways = gateway_status(log) if notifier.enabled or cfg['failovers'] else {}
+    if notifier.wants('gateway.status'):
+        watch_gateways(notifier, state, gateways)
     known = {acc['uuid'] for acc in cfg['accounts']}
     detections = []
     for account in cfg['accounts']:
@@ -210,6 +215,11 @@ def run(mode, uuids=None):
         counts['checked'] += 1
         entry = state['accounts'][account['uuid']]
         tag = '%s [%s %s]' % (label(account), info['interface_descr'], FAMILIES[info['family']])
+        before_status = entry.get('status')
+        gw = member_gateway(account, gateways) if gateways else None
+        entry['gateway'] = gw['name'] if gw else (account['gateway'] or None)
+        about = {'entry': account['uuid'], 'description': label(account), 'interface': info['interface_descr'],
+                 'gateway': entry['gateway'], 'family': FAMILIES[info['family']], 'hostnames': account['hostnames']}
         entry['checked'] = now
         for key in ('device', 'local', 'local_class', 'method', 'url', 'ip_class', 'cgnat', 'behind_nat', 'blocked'):
             entry[key] = info.get(key)
@@ -220,10 +230,15 @@ def run(mode, uuids=None):
             entry['status'] = 'blocked' if info.get('blocked') else 'error'
             counts['blocked' if info.get('blocked') else 'error'] += 1
             (log.warning if info.get('blocked') else log.error)('%s: %s' % (tag, info['error']))
+            if before_status != entry['status']:
+                notifier.send('update.blocked' if info.get('blocked') else 'update.failed', 'warning' if info.get('blocked') else 'error',
+                              '%s: %s' % (tag, info['error']), dict(about, error=info['error'], reason=info['error'], cgnat=bool(info.get('cgnat'))))
             continue
 
         if entry.get('ip') and entry['ip'] != info['ip']:
             log.notice('%s: neue Adresse %s (vorher %s) via %s' % (tag, info['ip'], entry['ip'], _describe(info)))
+            notifier.send('address.changed', 'notice', '%s: neue Adresse %s (vorher %s)' % (tag, info['ip'], entry['ip']),
+                          dict(about, old=entry['ip'], new=info['ip']))
         entry['ip'] = info['ip']
 
         result, pstate, err = push(factory, provider_settings(account, cfg, log, force=(mode == 'force')),
@@ -239,10 +254,14 @@ def run(mode, uuids=None):
             log.info('%s: %s via %s - unverändert' % (tag, info['ip'], _describe(info)))
         else:
             log.error('%s: %s' % (tag, err))
+        if err and before_status != 'error':
+            notifier.send('update.failed', 'error', '%s: %s' % (tag, err), dict(about, error=err))
+        elif not err and before_status in ('error', 'blocked'):
+            notifier.send('update.recovered', 'notice', '%s: wieder in Ordnung (%s)' % (tag, info['ip']), dict(about, ip=info['ip']))
         counts[{'updated': 'updated', 'unchanged': 'unchanged'}.get(result, 'error')] += 1
 
     # Failover-Einträge bei jedem Lauf bewerten (Gateway-Status ändert sich unabhängig vom Intervall)
-    run_failovers(cfg, state, now, log, factory, mode, selected, counts)
+    run_failovers(cfg, state, now, log, factory, mode, selected, counts, gateways, notifier)
 
     for uuid in list(state['accounts']):
         if uuid not in known:
@@ -267,21 +286,33 @@ def failover_settings(failover, log, force=False):
     return settings
 
 
-def run_failovers(cfg, state, now, log, factory, mode, selected, counts):
+def run_failovers(cfg, state, now, log, factory, mode, selected, counts, gateways=None, notifier=None):
     active = [fo for fo in cfg['failovers'] if fo['enabled'] and (not selected or fo['uuid'] in selected
                                                                    or mode in ('cron', 'check', 'failover'))]
     if not active:
         return
-    gateways = gateway_status(log)
+    if gateways is None:
+        gateways = gateway_status(log)
+    notifier = notifier or Notifier(cfg, log)
     for failover in active:
         name = '%s [%s]' % (failover['description'] or failover['hostnames'], FAMILIES[failover['ipversion']])
-        before = state.get('failovers', {}).get(failover['uuid'], {}).get('active')
+        previous = state.get('failovers', {}).get(failover['uuid'], {})
+        before = previous.get('active')
+        before_status = previous.get('status')
         fstate, member = choose(failover, cfg, state, gateways, now, log)
+        about = {'failover': failover['uuid'], 'description': failover['description'] or failover['hostnames'],
+                 'hostnames': failover['hostnames'], 'family': FAMILIES[failover['ipversion']]}
         if member is None:
             counts['error'] += 1
+            if before_status != 'error':
+                notifier.send('failover.unavailable', 'error', 'Failover %s: %s' % (name, fstate.get('error')), dict(about, reason=fstate.get('error')))
             continue
         if before and before != member['uuid']:
             counts['switched'] += 1
+            last = (fstate.get('history') or [{}])[0]
+            notifier.send('failover.switched', 'warning' if str(last.get('reason', '')).startswith('Ausfall') else 'notice',
+                          'Failover %s: %s -> %s (%s)' % (name, last.get('from'), last.get('to'), last.get('reason')),
+                          dict(about, ip=member['ip'], reason=last.get('reason'), **{'from': last.get('from'), 'to': last.get('to')}))
         force = mode == 'force' and (not selected or failover['uuid'] in selected)
         tag = 'Failover %s' % name
         result, pstate, err = push(factory, failover_settings(failover, log, force), fstate.get('provider'),
@@ -334,6 +365,7 @@ def status():
             'interface': ifinfo.get('descr', account['interface']),
             'device': ifinfo.get('device', ''),
             'family': FAMILIES[account['ipversion']],
+            'gateway': entry.get('gateway') or account['gateway'] or None,
             'local': entry.get('local'),
             'local_class': entry.get('local_class'),
             'detected': entry.get('detected'),
@@ -419,3 +451,14 @@ def test(uuid):
 def services():
     factory = AccountFactory()
     return {'services': factory.known_services(), 'unavailable': factory.unavailable}
+
+
+def webhook_test():
+    """ Testmeldung an die eingestellte Adresse (aus der GUI) """
+    cfg = load_config()
+    log = Logger(cfg['loglevel'])
+    notifier = Notifier(cfg, log)
+    if not notifier.enabled:
+        return {'status': 'error', 'message': 'Webhook ist nicht eingeschaltet oder es fehlt die Adresse.'}
+    ok, err = notifier.send('webhook.test', 'info', 'Testmeldung von Multihome DynDNS', {}, force=True)
+    return {'status': 'ok' if ok else 'error', 'message': 'Testmeldung zugestellt.' if ok else 'Nicht zugestellt: %s' % err}

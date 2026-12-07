@@ -40,4 +40,43 @@
         <type>text</type>
         <help>Auch ohne Änderung die Adresse nach dieser Zeit erneut senden. 0 = nie.</help>
     </field>
+    <field>
+        <type>header</type>
+        <label>Benachrichtigung (Webhook)</label>
+    </field>
+    <field>
+        <id>multihomeddns.general.webhook_enabled</id>
+        <label>Webhook senden</label>
+        <type>checkbox</type>
+        <help>Meldet Zustandswechsel als JSON-POST an die Adresse unten – je Wechsel einmal, Gateway-Alarme sofort. Fehler beim Senden stehen im Log und halten nichts auf. Aufbau der Meldung: README.</help>
+    </field>
+    <field>
+        <id>multihomeddns.general.webhook_url</id>
+        <label>Adresse</label>
+        <type>text</type>
+        <help>z.B. https://monitoring.example.com/api/v1/network-links/report</help>
+    </field>
+    <field>
+        <id>multihomeddns.general.webhook_token</id>
+        <label>Bearer-Token (optional)</label>
+        <type>password</type>
+        <help>Wird als „Authorization: Bearer …“ gesendet.</help>
+    </field>
+    <field>
+        <id>multihomeddns.general.webhook_secret</id>
+        <label>Signatur-Schlüssel (optional)</label>
+        <type>password</type>
+        <help>Mit Schlüssel steht im Kopf „X-Signature-256: sha256=…“ (HMAC-SHA256 des Bodys) – so kann der Empfänger die Herkunft prüfen.</help>
+    </field>
+    <field>
+        <id>multihomeddns.general.webhook_events</id>
+        <label>Ereignisse</label>
+        <type>select_multiple</type>
+    </field>
+    <field>
+        <id>multihomeddns.general.webhook_verify_tls</id>
+        <label>Zertifikat prüfen</label>
+        <type>checkbox</type>
+        <help>Nur für interne Empfänger mit eigenem Zertifikat ausschalten.</help>
+    </field>
 </form>

@@ -23,6 +23,18 @@
                 setTimeout(function () { mwRoutingInfo('#mhddnsRouting'); }, 2000);
             }
         });
+        $("#webhookTestAct").click(function () {
+            const btn = $(this);
+            btn.prop('disabled', true);
+            $('#webhookTestResult').text('{{ lang._('Speichere und sende …') }}');
+            saveFormToEndpoint("/api/multihomeddns/settings/set", 'frm_general', function () {
+                ajaxCall("/api/multihomeddns/service/webhooktest", {}, function (data) {
+                    btn.prop('disabled', false);
+                    $('#webhookTestResult').text((data && data.message) ? data.message : JSON.stringify(data))
+                        .css('color', data && data.status === 'ok' ? '' : '#c0392b');
+                });
+            }, true, function () { btn.prop('disabled', false); $('#webhookTestResult').text(''); });
+        });
     });
 </script>
 
@@ -42,5 +54,7 @@
                 data-label="{{ lang._('Speichern und anwenden') }}"
                 data-error-title="{{ lang._('Fehler beim Anwenden') }}"
                 type="button"></button>
+        <button class="btn btn-default" id="webhookTestAct" type="button">{{ lang._('Webhook testen') }}</button>
+        <span id="webhookTestResult" style="margin-left: 10px;"></span>
     </div>
 </div>

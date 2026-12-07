@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/MultihomeDDNS</mount>
-    <version>2.2.0</version>
+    <version>2.4.0</version>
     <description>Multihome DynDNS (per interface, failover)</description>
     <items>
         <general>
@@ -43,6 +43,39 @@
                 <MinimumValue>0</MinimumValue>
                 <MaximumValue>720</MaximumValue>
             </resync_hours>
+            <webhook_enabled type="BooleanField">
+                <Default>0</Default>
+                <Required>Y</Required>
+            </webhook_enabled>
+            <webhook_url type="TextField">
+                <Required>N</Required>
+                <Mask>/^https?:\/\/[^\s]{3,1000}$/</Mask>
+                <ValidationMessage>Bitte eine Adresse mit http:// oder https:// angeben.</ValidationMessage>
+            </webhook_url>
+            <webhook_token type="TextField">
+                <Required>N</Required>
+                <Mask>/^[^\s]{0,500}$/</Mask>
+                <ValidationMessage>Der Token darf keine Leerzeichen enthalten.</ValidationMessage>
+            </webhook_token>
+            <webhook_secret type="TextField">
+                <Required>N</Required>
+                <Mask>/^.{0,500}$/</Mask>
+            </webhook_secret>
+            <webhook_events type="OptionField">
+                <Required>N</Required>
+                <Multiple>Y</Multiple>
+                <Default>gateway,address,failover,update</Default>
+                <OptionValues>
+                    <gateway>Gateway-Alarme (dpinger)</gateway>
+                    <address>Adresswechsel</address>
+                    <failover>Failover-Wechsel</failover>
+                    <update>Fehler beim Anbieter / blockiert</update>
+                </OptionValues>
+            </webhook_events>
+            <webhook_verify_tls type="BooleanField">
+                <Default>1</Default>
+                <Required>Y</Required>
+            </webhook_verify_tls>
         </general>
         <accounts>
             <account type="ArrayField">

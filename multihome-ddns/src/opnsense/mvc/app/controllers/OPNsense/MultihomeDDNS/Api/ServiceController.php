@@ -86,6 +86,14 @@ class ServiceController extends ApiControllerBase
         return $this->decode((new Backend())->configdpRun('multihomeddns test', [$this->uuidList($uuid)]));
     }
 
+    public function webhooktestAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        return $this->decode((new Backend())->configdRun('multihomeddns webhooktest'));
+    }
+
     public function resetAction($uuid = '')
     {
         if (!$this->request->isPost() || $this->uuidList($uuid) == '') {

@@ -52,6 +52,7 @@ Diese fehlen in drei Fällen:
 - **Vollständiges Logging:** fünf Stufen bis Debug, eigenes Log.
 - **Gateway pro Eintrag:** automatisch oder ausdrücklich gewählt – für die route-to-Regel und die Failover-Bewertung.
 - **Test-Knopf:** zeigt erkannte Adresse, Adressklasse, Methode, Gateway und aktive Policy-Regel, ohne zu schreiben.
+- **Webhook (optional):** jeder Zustandswechsel als JSON-POST an eine eigene Adresse – siehe [Webhook](#webhook).
 
 ## Ansicht
 
@@ -94,6 +95,28 @@ Danach die Weboberfläche neu laden. Das Plugin findest du unter **Dienste › M
 
 **Cloudflare-Token:** Unter *My Profile › API Tokens › „Edit zone DNS“* mit **Zone › DNS › Edit**
 und **Zone › Zone › Read** anlegen, beschränkt auf die Zone. Den Benutzernamen leer lassen.
+
+## Webhook
+
+Unter *Einstellungen › Benachrichtigung (Webhook)* schickt das Plugin bei jeder Änderung einen
+JSON-`POST` an eine eigene Adresse – z.B. an ein Monitoring, Node-RED, n8n oder Home Assistant.
+
+- **Jede Änderung einmal:** Gateway-Alarme sofort (der dpinger-Alarm löst einen Lauf aus), alles andere beim nächsten Lauf.
+- **Ereignisse:**
+  - `gateway.status`: Status eines Gateways laut dpinger geändert (`none` = online, `down`, `loss`, `delay`, …)
+  - `address.changed`: öffentliche Adresse eines Eintrags geändert
+  - `failover.switched`: ein Failover-Name zeigt auf ein anderes Mitglied
+  - `failover.unavailable`: kein Mitglied verfügbar
+  - `update.failed`, `update.blocked`: Update beim Anbieter fehlgeschlagen bzw. Adresse blockiert (privat, CGNAT, Routing-Konflikt)
+  - `update.recovered`: Eintrag wieder in Ordnung
+  - `webhook.test`: Test-Knopf
+- **Welche Ereignisse** gesendet werden, ist wählbar.
+- **Absicherung:**
+  - Mit Token kommt `Authorization: Bearer <token>` mit.
+  - Mit Signatur-Schlüssel kommt `X-Signature-256: sha256=<HMAC-SHA256 des Bodys>` mit.
+- **Fehler beim Senden** stehen nur im Log, sie halten keinen Lauf auf.
+
+Aufbau der Meldung und Felder je Ereignis: siehe [englische README](README.md#webhook).
 
 ## Fehlersuche
 

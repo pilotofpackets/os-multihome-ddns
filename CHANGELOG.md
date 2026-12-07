@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.4.0 – 2026-12-07
+
+- **Webhook notifications** (optional, *Settings*): state changes as JSON `POST` to any URL – gateway
+  alarms from dpinger (`gateway.status`, sent right away on the alarm), public address changes
+  (`address.changed`), failover switches (`failover.switched`, `failover.unavailable`) and provider
+  errors (`update.failed`, `update.blocked`, `update.recovered`). Each change is sent once, whether the
+  run came from cron or from a gateway alarm. Optional bearer token and HMAC-SHA256 signature
+  (`X-Signature-256`), event selection, TLS verification switch, test button. Delivery errors are only
+  logged and never stop a run
+- Status API: every entry reports the gateway it uses (`gateway`), so monitoring systems can map the
+  public address to the dpinger gateway
+- Gateway list carries the monitor IP
+
 ## 2.3.2 – 2026-11-13
 
 - Failover log lines carry the IP version, and "no member available" lists the reason per member

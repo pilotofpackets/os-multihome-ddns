@@ -12,6 +12,7 @@
         multihomeddns.py test <uuid>          IP-Ermittlung testen, ohne zu schreiben
         multihomeddns.py services             verfügbare Anbieter
         multihomeddns.py applied              Hinweis "Einstellungen angewendet" ins Log, danach check
+        multihomeddns.py webhooktest          Testmeldung an den eingestellten Webhook
 
     BSD 2-Clause License
 """
@@ -28,7 +29,7 @@ from lib.config import load_config  # noqa: E402
 from lib.log import Logger  # noqa: E402
 
 LOCK_FILE = os.environ.get('MHDDNS_LOCK', '/var/run/multihomeddns.lock')
-ACTIONS = ('cron', 'check', 'force', 'failover', 'reset', 'status', 'test', 'services', 'applied')
+ACTIONS = ('cron', 'check', 'force', 'failover', 'reset', 'status', 'test', 'services', 'applied', 'webhooktest')
 UUID = re.compile(r'^[0-9a-fA-F-]{36}$')
 
 
@@ -58,6 +59,8 @@ def main(argv):
             result = runner.status()
         elif action == 'services':
             result = runner.services()
+        elif action == 'webhooktest':
+            result = runner.webhook_test()
         elif action == 'test':
             ids = uuids(argv) or ['']
             result = runner.test(ids[0])

@@ -169,4 +169,71 @@ st = {r['description']: r for r in runner.status()['rows']}
 ok(st['DSL1']['status'] == 'ok', 'DSL1 (IP liegt auf dem eigenen Interface) bleibt OK')
 ok(st['DSL3']['status'] == 'blocked' and 'DSL1' in (st['DSL3']['error'] or ''), 'DSL3 blockiert mit Hinweis auf DSL1')
 del os.environ['BROKEN']
+
+print('== 16 Webhook: Gateway-Alarm, Failover, Adresswechsel, blockiert/wieder ok, Test – je Wechsel einmal, mit Token und Signatur')
+import hashlib, hmac, threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+HOOKS = []
+HOOK_STATUS = [200]
+class Hook(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers['Content-Length']))
+        HOOKS.append({'headers': dict(self.headers), 'body': json.loads(body), 'raw': body})
+        self.send_response(HOOK_STATUS[0]); self.end_headers(); self.wfile.write(b'{"data":{"accepted":true}}')
+    def log_message(self, *a): pass
+srv = HTTPServer(('127.0.0.1', 0), Hook)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+url = 'http://127.0.0.1:%d/api/v1/network-links/report' % srv.server_port
+os.system("sed -i 's#<resync_hours>24</resync_hours></general>#<resync_hours>24</resync_hours><webhook_enabled>1</webhook_enabled>"
+          "<webhook_url>%s</webhook_url><webhook_token>tik_abc</webhook_token><webhook_secret>geheim</webhook_secret>"
+          "<webhook_events>gateway,address,failover,update</webhook_events></general>#' %s/config.xml" % (url, T))
+os.system("sed -i 's#<strategy>latency</strategy>#<strategy>order</strategy>#' %s/config.xml" % T)
+os.system("sed -i 's#<description>DSL2</description><interface>opt1</interface><ipversion>v4</ipversion><checkip>interface#<description>DSL2</description><interface>opt1</interface><ipversion>v4</ipversion><checkip>auto#' %s/config.xml" % T)
+events = lambda: [h['body']['event'] for h in HOOKS]
+gw(); age(120); run('cron', show=False)
+ok('gateway.status' not in events(), 'erster Lauf: Gateway-Stand nur gemerkt, kein Gateway-Alarm (%s)' % events())
+rec = sorted(h['body']['data']['description'] for h in HOOKS if h['body']['event'] == 'update.recovered')
+ok(rec == ['DSL2', 'DSL3'], 'DSL2 (Szenario 12) und DSL3 (Szenario 15) wieder in Ordnung gemeldet (%s)' % rec)
+st = {r['description']: r for r in runner.status()['rows']}
+ok(st['DSL2']['gateway'] == 'DSL2_GW' and st['DSL1']['gateway'] == 'WAN_PPPOE', 'Status nennt das Gateway je Eintrag')
+
+gw(WAN_PPPOE='down'); run('failover', show=False)
+ok('gateway.status' in events(), 'Gateway-Alarm sofort gemeldet (%s)' % events())
+g = [h for h in HOOKS if h['body']['event'] == 'gateway.status'][0]
+ok(g['body']['data']['gateway'] == 'WAN_PPPOE' and g['body']['data']['status'] == 'down' and g['body']['data']['previous'] == 'none'
+   and g['body']['severity'] == 'error' and g['body']['schema'] == 1 and g['body']['source'] == 'os-multihome-ddns', 'Inhalt gateway.status')
+ok(g['headers']['Authorization'] == 'Bearer tik_abc', 'Bearer-Token im Kopf')
+ok(g['headers']['X-Signature-256'] == 'sha256=' + hmac.new(b'geheim', g['raw'], hashlib.sha256).hexdigest(), 'HMAC-Signatur stimmt')
+sw = [h for h in HOOKS if h['body']['event'] == 'failover.switched']
+ok(len(sw) == 1 and sw[0]['body']['data']['to'] == 'DSL2' and sw[0]['body']['severity'] == 'warning', 'Failover-Wechsel gemeldet (www -> DSL2)')
+n = len(HOOKS); run('failover', show=False)
+ok(len(HOOKS) == n, 'gleicher Zustand: nichts doppelt')
+gw(); run('failover', show=False)
+back = [h['body'] for h in HOOKS[n:] if h['body']['event'] == 'gateway.status']
+ok(len(back) == 1 and back[0]['data']['status'] == 'none' and back[0]['severity'] == 'notice', 'wieder online gemeldet')
+
+HOOKS.clear(); os.environ['DSL2_IP'] = '87.150.20.31'; age(120); run('cron', show=False)
+ch = [h['body']['data'] for h in HOOKS if h['body']['event'] == 'address.changed']
+ok(len(ch) == 1 and ch[0]['old'] == '87.150.20.30' and ch[0]['new'] == '87.150.20.31' and ch[0]['gateway'] == 'DSL2_GW', 'Adresswechsel mit Gateway gemeldet')
+del os.environ['DSL2_IP']; age(120); run('cron', show=False)
+
+HOOKS.clear(); os.environ['BROKEN'] = '1'; age(120); run('cron', show=False)
+ok('update.blocked' in events(), 'blockiert gemeldet (%s)' % events())
+n = len(HOOKS); age(120); run('cron', show=False)
+ok(len([e for e in events()[n:] if e == 'update.blocked']) == 0, 'weiter blockiert: nicht noch einmal')
+del os.environ['BROKEN']; HOOKS.clear(); age(120); run('cron', show=False)
+ok('update.recovered' in events(), 'wieder in Ordnung gemeldet (%s)' % events())
+
+HOOK_STATUS[0] = 500; HOOKS.clear(); gw(DSL3_GW='down'); res = run('failover', show=False)
+ok(res['status'] == 'ok' and any('Webhook gateway.status: HTTP 500' in l for l in LOG), 'Empfänger kaputt: Lauf geht weiter, Warnung im Log')
+HOOK_STATUS[0] = 200; gw()
+t = runner.webhook_test()
+ok(t['status'] == 'ok' and HOOKS[-1]['body']['event'] == 'webhook.test', 'Testmeldung aus der GUI')
+os.system("sed -i 's#<webhook_events>gateway,address,failover,update</webhook_events>#<webhook_events>failover</webhook_events>#' %s/config.xml" % T)
+HOOKS.clear(); gw(WAN_PPPOE='down'); run('failover', show=False)
+ok('gateway.status' not in events() and 'failover.switched' in events(), 'nur gewählte Ereignisse (%s)' % events())
+gw(); srv.shutdown()
+from lib import notify
+mk = open(os.path.join(os.environ['SCRIPTDIR'], '../../../../Makefile')).read()
+ok('PLUGIN_VERSION=\t\t%s' % notify.VERSION in mk, 'Version im Webhook = Version im Makefile (%s)' % notify.VERSION)
 print('ALLE TESTS OK')

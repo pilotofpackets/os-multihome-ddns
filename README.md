@@ -54,6 +54,7 @@ service (e.g. all of them ipify) at the same time.
 | **Full logging** | Five log levels up to debug (addresses, requests/responses, gateway status, policy rules, decisions, provider API calls) in its own log file. |
 | **Gateway per entry** | Automatic (interface gateway, otherwise any enabled gateway on the interface) or chosen explicitly – used for the route-to rule and the failover health. |
 | **Test button** | Shows detected address, address classes, method, gateway and the active route-to rule – without writing anything. |
+| **Webhook** | Optional JSON `POST` on every state change: gateway alarms, address changes, failover switches, provider errors – once per change, with bearer token and HMAC signature. See [Webhook](#webhook). |
 
 ## Screenshots
 
@@ -145,6 +146,37 @@ Gateway thresholds themselves are configured under *System › Gateways*.
 *My Profile › API Tokens › Create Token › "Edit zone DNS"* with **Zone › DNS › Edit** and
 **Zone › Zone › Read**, restricted to the zone. Leave *username* empty for tokens; an
 e-mail address as username switches to the legacy global API key.
+
+### Webhook
+
+*Settings › Notification (webhook)* sends a JSON `POST` to your URL whenever something changes –
+for monitoring systems, Node-RED, n8n, Home Assistant or a chat bridge. Each change is sent once;
+gateway alarms are sent right away (the dpinger alarm triggers a run), everything else with the
+next run. A receiver that is down only causes a log warning.
+
+| Event | When | `data` |
+|---|---|---|
+| `gateway.status` | dpinger status of a gateway changed (`none` = online, `down`, `loss`, `delay`, …) | `gateway`, `status`, `previous`, `interface`, `loss`, `delay`, `monitor` |
+| `address.changed` | public address of an entry changed | `entry`, `description`, `interface`, `gateway`, `family`, `hostnames`, `old`, `new` |
+| `failover.switched` | a failover name points to another member | `failover`, `description`, `family`, `hostnames`, `from`, `to`, `ip`, `reason` |
+| `failover.unavailable` | no member available, the record stays as it is | `failover`, `description`, `reason` |
+| `update.failed` / `update.blocked` | provider update failed / address blocked (private, CGNAT, routing conflict) | `entry`, `description`, `gateway`, `error` |
+| `update.recovered` | entry is fine again | `entry`, `description`, `gateway`, `ip` |
+| `webhook.test` | test button | – |
+
+```json
+{
+  "source": "os-multihome-ddns", "version": "2.4.0", "schema": 1, "host": "fw01", "time": 1765108800,
+  "event": "gateway.status", "severity": "error", "message": "Gateway WAN_DSL2 offline",
+  "data": {"gateway": "WAN_DSL2", "status": "down", "previous": "none", "interface": "opt1",
+           "loss": "100.0 %", "delay": "~", "monitor": "9.9.9.9"}
+}
+```
+
+Headers: `Content-Type: application/json`, `X-Multihome-Event: <event>`, with a token
+`Authorization: Bearer <token>`, with a signing key `X-Signature-256: sha256=<HMAC-SHA256 of the body>`.
+`severity` is `info`, `notice`, `warning` or `error`. The plugin has to be enabled; the events to
+send can be chosen.
 
 ## Troubleshooting
 
